@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>ASL Tutor - Custom Phrases</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root { --bg: #0d1117; --panel: #161b22; --accent: #2f81f7; --text: #c9d1d9; --success: #2ea043; --err: #da3633; --warning: #d29922; }
+        body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; display: flex; height: 100vh; overflow: hidden; }
+
+        /* SIDEBAR */
+        #sidebar { width: 360px; background: var(--panel); border-right: 1px solid #30363d; display: flex; flex-direction: column; padding: 15px; overflow-y: auto; }
+
+        h2 { margin: 0 0 10px 0; color: var(--accent); font-size: 1.2rem; }
+        h3 { border-top: 1px solid #30363d; padding-top: 15px; margin-top: 15px; font-size: 0.85rem; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; }
+
+        /* BUTTONS & INPUTS */
+        button { background: #21262d; border: 1px solid #30363d; color: var(--text); padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; flex: 1; transition: 0.2s; }
+        button:hover { background: #30363d; border-color: #8b949e; }
+        button:active { transform: translateY(1px); }
+        button.primary { background: var(--success); color: white; border: none; }
+        button.primary:hover { background: #3fb950; }
+        button.danger { background: var(--err); color: white; border: none; }
+        input { background: #0d1117; border: 1px solid #30363d; color: white; padding: 8px; border-radius: 6px; width: 100%; box-sizing: border-box; }
+
+        /* CLASS LIST */
+        #class-list { display: flex; flex-direction: column; gap: 8px; }
+        .class-item { display: grid; grid-template-columns: 1fr 60px 80px 30px; gap: 5px; align-items: center; background: #21262d; padding: 5px; border-radius: 6px; border: 1px solid #30363d; }
+        .class-item input { text-align: left; border: 1px solid transparent; background: transparent; font-weight: bold; font-size: 1rem; color: #fff; }
+        .class-item input:focus { border-color: var(--accent); background: #0d1117; }
+        .sample-badge { font-size: 11px; background: #30363d; padding: 4px 0; border-radius: 4px; color: #8b949e; text-align: center; }
+        .class-item button { padding: 4px; font-size: 11px; }
+        .delete-btn { background: var(--err); color: white; border: none; padding: 4px; }
+        .delete-btn:hover { background: #f85149; }
+
+        /* PREDICTIONS */
+        .pred-row { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 4px; }
+        .pred-label { width: 60px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+        .pred-bar-bg { flex: 1; height: 6px; background: #30363d; border-radius: 3px; overflow: hidden; }
+        .pred-bar-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.1s; }
+
+        /* MAIN VIEW */
+        #main { flex: 1; position: relative; background: #000; display: flex; justify-content: center; align-items: center; }
+        .video-container { position: relative; width: 640px; height: 480px; border: 2px solid #30363d; border-radius: 12px; overflow: hidden; }
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            image-rendering: -webkit-optimize-contrast;
+            image-rendering: crisp-edges;
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+            image-rendering: -webkit-optimize-contrast;
+            image-rendering: crisp-edges;
+        }
+
+        /* TUTOR OVERLAY */
+        #tutor-overlay {
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.85); padding: 20px 40px; border-radius: 30px;
+            text-align: center; border: 2px solid #555; pointer-events: none; transition: all 0.3s;
+            min-width: 200px;
+            opacity: 1;
+        }
+        #tutor-overlay:not(.active) {
+            opacity: 0.7;
+        }
+        #tutor-overlay.active { opacity: 1; }
+        #tutor-overlay.correct { border-color: var(--success); box-shadow: 0 0 30px rgba(46, 160, 67, 0.4); }
+        #tutor-overlay.wrong { border-color: var(--err); box-shadow: 0 0 30px rgba(218, 54, 51, 0.4); }
+        #target-char { display: block; font-size: 42px; font-weight: 800; color: white; margin: 5px 0; white-space: nowrap; }
+        #tutor-msg { font-size: 12px; color: #aaa; text-transform: uppercase; letter-spacing: 2px; }
+
+        /* FEEDBACK MESSAGES */
+        .feedback-message {
+            position: absolute; top: 100px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.9); padding: 15px 30px; border-radius: 20px;
+            font-size: 24px; font-weight: bold; pointer-events: none; opacity: 0; transition: opacity 0.3s;
+        }
+        .feedback-message.correct { color: var(--success); border: 2px solid var(--success); }
+        .feedback-message.wrong { color: var(--err); border: 2px solid var(--err); }
+
+        /* MATCHING IMAGE DISPLAY */
+        #matching-image {
+            position: absolute; bottom: 20px; right: 20px;
+            width: 160px; height: 120px; background: rgba(0,0,0,0.9);
+            border: 2px solid #30363d; border-radius: 8px; overflow: hidden;
+            opacity: 0; transition: opacity 0.3s;
+        }
+        #matching-image.active { opacity: 1; }
+        #matching-image img { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        #matching-image .label {
+            position: absolute; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.8);
+            padding: 5px; font-size: 11px; text-align: center; white-space: nowrap;
+            overflow: hidden; text-overflow: ellipsis;
+        }
+
+        /* STATS */
+        #console { font-family: monospace; font-size: 11px; color: #8b949e; margin-top: auto; padding-top: 10px; border-top: 1px solid #30363d; min-height: 80px; overflow-y: auto; }
+        #console div + div { margin-top: 2px; }
+        .log-warn { color: #d29922; }
+        .log-success { color: #3fb950; }
+        .log-info { color: var(--accent); }
+
+        .row { display: flex; gap: 10px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="sidebar">
+    <h2>ASL Custom Tutor</h2>
+
+    <!-- DATA COLLECTION -->
+    <h3>1. Teach Gestures</h3>
+    <div id="class-list"></div>
+    <div class="row" style="margin-top:10px;">
+        <button onclick="ui.addClass()">+ New Sign</button>
+        <button class="danger" onclick="brain.clearAllData()">Reset All</button>
+    </div>
+
+    <!-- TRAINING -->
+    <h3>2. Train Brain</h3>
+    <div class="row">
+        <div style="flex:1">
+            <label style="font-size:10px">Epochs</label>
+            <input type="number" id="epochs" value="80">
+        </div>
+        <div style="flex:1">
+            <label style="font-size:10px">Learn Rate</label>
+            <input type="number" id="lr" value="0.01" step="0.001">
+        </div>
+    </div>
+    <button class="primary" id="btn-train" onclick="brain.train()">Train Model</button>
+
+    <!-- TESTING -->
+    <h3>3. Test & Learn</h3>
+    <button id="btn-tutor" onclick="tutor.toggle()">Start Tutor Mode</button>
+    <div id="pred-bars" style="margin-top: 15px;"></div>
+
+    <!-- SAVE/LOAD MODEL -->
+    <h3>4. Model Management</h3>
+    <div class="row">
+        <button onclick="modelManager.saveModel()">Save Model</button>
+        <button onclick="document.getElementById('loadModel').click()">Load Model</button>
+    </div>
+    <input type="file" id="loadModel" accept=".json" style="display: none;" onchange="modelManager.loadModel(this)">
+
+    <div id="console">Ready. Add a custom sign to start.</div>
+</div>
+
+<div id="main">
+    <div class="video-container">
+        <video id="video" playsinline></video>
+        <canvas id="canvas"></canvas>
+        <div id="tutor-overlay">
+            <span id="tutor-msg">Show Me</span>
+            <span id="target-char">?</span>
+        </div>
+        <div class="feedback-message" id="feedback"></div>
+        <div id="matching-image">
+            <img id="match-img" src="" alt="Best match">
+            <div class="label" id="match-label"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+/**
+ * ----------------------------------------------------------------------
+ * CORE NEURAL NETWORK (Enhanced for Better Performance)
+ * ----------------------------------------------------------------------
+ */
+const MathUtils = {
+    tanh: (x) => Math.tanh(x),
+    tanhDeriv: (y) => 1 - y * y,
+    softmax: (arr) => {
+        const max = Math.max(...arr);
+        const exps = arr.map(x => Math.exp(x - max));
+        const sum = exps.reduce((a, b) => a + b, 0);
+        return exps.map(x => x / sum);
+    },
+    initWeight: (nIn, nOut) => {
+        const limit = Math.sqrt(6 / (nIn + nOut));
+        return Math.random() * 2 * limit - limit;
+    }
+};
+
+class NeuralNetwork {
+    constructor(inputSize, hiddenSize, outputSize) {
+        this.iNodes = inputSize;
+        this.hNodes = hiddenSize;
+        this.oNodes = outputSize;
+
+        this.w1 = new Float32Array(inputSize * hiddenSize);
+        this.w2 = new Float32Array(hiddenSize * outputSize);
+        this.b1 = new Float32Array(hiddenSize).fill(0);
+        this.b2 = new Float32Array(outputSize).fill(0);
+
+        for(let i=0; i<this.w1.length; i++) this.w1[i] = MathUtils.initWeight(inputSize, hiddenSize);
+        for(let i=0; i<this.w2.length; i++) this.w2[i] = MathUtils.initWeight(hiddenSize, outputSize);
+    }
+
+    predict(input) {
+        const hidden = new Float32Array(this.hNodes);
+        for (let i = 0; i < this.hNodes; i++) {
+            let sum = this.b1[i];
+            for (let j = 0; j < this.iNodes; j++) sum += input[j] * this.w1[j * this.hNodes + i];
+            hidden[i] = MathUtils.tanh(sum);
+        }
+
+        const logits = new Array(this.oNodes);
+        for (let i = 0; i < this.oNodes; i++) {
+            let sum = this.b2[i];
+            for (let j = 0; j < this.hNodes; j++) sum += hidden[j] * this.w2[j * this.oNodes + i];
+            logits[i] = sum;
+        }
+
+        return { output: MathUtils.softmax(logits), hidden };
+    }
+
+    trainStep(input, targetIdx, lr) {
+        const { output, hidden } = this.predict(input);
+
+        const outGrads = new Float32Array(this.oNodes);
+        for(let i=0; i<this.oNodes; i++) {
+            const target = (i === targetIdx) ? 1 : 0;
+            outGrads[i] = output[i] - target;
+        }
+
+        const hidGrads = new Float32Array(this.hNodes);
+        for(let i=0; i<this.hNodes; i++) {
+            let sum = 0;
+            for(let j=0; j<this.oNodes; j++) sum += outGrads[j] * this.w2[i * this.oNodes + j];
+            hidGrads[i] = sum * MathUtils.tanhDeriv(hidden[i]);
+        }
+
+        for(let i=0; i<this.hNodes; i++) {
+            for(let j=0; j<this.oNodes; j++) this.w2[i * this.oNodes + j] -= lr * outGrads[j] * hidden[i];
+        }
+        for(let i=0; i<this.oNodes; i++) this.b2[i] -= lr * outGrads[i];
+
+        for(let i=0; i<this.iNodes; i++) {
+            for(let j=0; j<this.hNodes; j++) this.w1[i * this.hNodes + j] -= lr * hidGrads[j] * input[i];
+        }
+        for(let i=0; i<this.hNodes; i++) this.b1[i] -= lr * hidGrads[i];
+
+        return -Math.log(output[targetIdx] + 1e-10);
+    }
+}
+
+/**
+ * ----------------------------------------------------------------------
+ * APP LOGIC (Enhanced with Storage and Better Management)
+ * ----------------------------------------------------------------------
+ */
+const App = {
+    classes: ['Hello', 'Yes', 'No'], // Default custom phrases
+    data: [],
+    net: null,
+    isCollecting: -1,
+    lastLandmarks: null,
+    inputSize: 42,
+    hiddenSize: 128, // Increased for better performance
+};
+
+// Storage for training images (simulated with canvas captures)
+const TrainingImages = {
+    captures: [], // Store training examples
+    captureFromCanvas: () => {
+        // Create a temporary canvas to capture only the video frame (without overlay)
+        const video = document.getElementById('video');
+        const tempCanvas = document.createElement('canvas');
+        const tempCtx = tempCanvas.getContext('2d');
+
+        // Set temp canvas size to match video
+        tempCanvas.width = video.videoWidth || 1280;
+        tempCanvas.height = video.videoHeight || 720;
+
+        // Draw the video frame (without any overlays)
+        tempCtx.save();
+        tempCtx.scale(-1, 1); // Mirror the image for consistency
+        tempCtx.drawImage(video, -tempCanvas.width, 0, tempCanvas.width, tempCanvas.height);
+        tempCtx.restore();
+
+        // Convert to data URL
+        const dataURL = tempCanvas.toDataURL('image/jpeg', 0.8);
+        TrainingImages.captures.push({
+            image: dataURL,
+            timestamp: Date.now(),
+            gesture: null // Will be set during collection
+        });
+        return dataURL;
+    },
+    getBestMatch: (currentLandmarks, targetClassIdx) => {
+        // Simple implementation: return most recent capture of the correct class
+        const classCaptures = TrainingImages.captures.filter(c =>
+            c.gesture === targetClassIdx && c.image
+        );
+
+        if (classCaptures.length > 0) {
+            return classCaptures[classCaptures.length - 1];
+        }
+        return null;
+    }
+};
+
+const UI = {
+    log: (msg, type='') => {
+        const console = document.getElementById('console');
+        const msgDiv = document.createElement('div');
+        msgDiv.className = type;
+        msgDiv.textContent = msg;
+        console.appendChild(msgDiv);
+        console.scrollTop = console.scrollHeight;
+    },
+
+    renderClasses: () => {
+        const container = document.getElementById('class-list');
+        const bars = document.getElementById('pred-bars');
+        container.innerHTML = '';
+        bars.innerHTML = '';
+
+        App.classes.forEach((name, i) => {
+            const count = App.data.filter(d => d.labelIdx === i).length;
+
+            // Sidebar Inputs
+            const div = document.createElement('div');
+            div.className = 'class-item';
+            div.innerHTML = `
+                <input value="${name}" onchange="App.classes[${i}] = this.value; UI.updateLabels()">
+                <div class="sample-badge">${count} samples</div>
+                <button onmousedown="Brain.startCol(${i})" onmouseup="Brain.stopCol()" onmouseleave="Brain.stopCol()">Hold</button>
+                <button class="delete-btn" onclick="ui.deleteClass(${i})" title="Delete">×</button>
+            `;
+            container.appendChild(div);
+
+            // Prediction Bars
+            const pRow = document.createElement('div');
+            pRow.className = 'pred-row';
+            pRow.innerHTML = `
+                <div class="pred-label" title="${name}" id="lbl-${i}">${name}</div>
+                <div class="pred-bar-bg"><div class="pred-bar-fill" id="bar-${i}"></div></div>
+                <div id="pct-${i}" style="width:30px; text-align:right; color:#888">0%</div>
+            `;
+            bars.appendChild(pRow);
+        });
+    },
+
+    updateLabels: () => {
+        App.classes.forEach((name, i) => {
+            const el = document.getElementById(`lbl-${i}`);
+            if(el) { el.innerText = name; el.title = name; }
+        });
+    },
+
+    addClass: () => {
+        const name = prompt("Enter the name of your new sign (e.g. 'Thank You'):");
+        if(name && name.trim() !== "") {
+            App.classes.push(name.trim());
+            UI.renderClasses();
+            UI.log(`Added new sign: ${name.trim()}`, "log-success");
+        }
+    },
+
+    deleteClass: (idx) => {
+        const className = App.classes[idx];
+        if(confirm(`Delete "${className}" and all its training data?`)) {
+            // Remove the class
+            App.classes.splice(idx, 1);
+
+            // Remove all data for this class
+            App.data = App.data.filter(d => d.labelIdx !== idx);
+
+            // Retrain model if it exists
+            if(App.net && App.data.length > 0) {
+                UI.log(`Retraining model after removing "${className}"...`, "log-warn");
+                setTimeout(() => brain.trainQuick(), 100);
+            } else if(App.data.length === 0) {
+                App.net = null;
+                UI.log("All data removed. Model reset.", "log-warn");
+            }
+
+            UI.renderClasses();
+            UI.log(`Deleted "${className}" and retrained model`, "log-success");
+        }
+    },
+
+    showFeedback: (isCorrect) => {
+        const feedback = document.getElementById('feedback');
+        feedback.textContent = isCorrect ? 'Correct!' : 'Try Again!';
+        feedback.className = `feedback-message ${isCorrect ? 'correct' : 'wrong'}`;
+        feedback.style.opacity = '1';
+
+        setTimeout(() => {
+            feedback.style.opacity = '0';
+        }, 1500);
+    },
+
+    showBestMatch: () => {
+        const matchImage = document.getElementById('matching-image');
+        const matchImg = document.getElementById('match-img');
+        const matchLabel = document.getElementById('match-label');
+
+        const bestMatch = TrainingImages.getBestMatch(App.lastLandmarks, Tutor.targetIdx);
+        if (bestMatch) {
+            matchImg.src = bestMatch.image;
+            matchLabel.textContent = App.classes[Tutor.targetIdx];
+            matchImage.classList.add('active');
+
+            // Hide after 3 seconds
+            setTimeout(() => {
+                matchImage.classList.remove('active');
+            }, 3000);
+        }
+    }
+};
+
+const Brain = {
+    startCol: (idx) => {
+        if(!App.lastLandmarks) { UI.log("No hand visible!", "log-warn"); return; }
+        App.isCollecting = idx;
+
+        // Capture image for training reference
+        const imageData = TrainingImages.captureFromCanvas();
+        TrainingImages.captures[TrainingImages.captures.length - 1].gesture = idx;
+        UI.log(`Collecting data for: ${App.classes[idx]}`, "log-info");
+    },
+
+    stopCol: () => {
+        if(App.isCollecting !== -1) {
+            UI.log(`Finished collecting: ${App.classes[App.isCollecting]}`, "log-success");
+        }
+        App.isCollecting = -1;
+    },
+
+    collectStep: () => {
+        if(App.isCollecting !== -1 && App.lastLandmarks) {
+            App.data.push({
+                inputs: Brain.normalize(App.lastLandmarks),
+                labelIdx: App.isCollecting
+            });
+            UI.renderClasses();
+        }
+    },
+
+    clearAllData: () => {
+        if(confirm("Delete all training data and reset the model?")) {
+            App.data = [];
+            App.net = null;
+            TrainingImages.captures = [];
+            UI.renderClasses();
+            UI.clearConsole();
+            UI.log("All data cleared.", "log-success");
+        }
+    },
+
+    clearConsole: () => {
+        document.getElementById('console').innerHTML = '';
+    },
+
+    normalize: (landmarks) => {
+        const wrist = landmarks[0];
+        const flat = [];
+        let maxDist = 0;
+        for(let lm of landmarks) {
+            const dx = lm.x - wrist.x;
+            const dy = lm.y - wrist.y;
+            flat.push(dx, dy);
+            const d = Math.sqrt(dx*dx + dy*dy);
+            if(d > maxDist) maxDist = d;
+        }
+        const scale = maxDist > 0 ? (1 / maxDist) : 1;
+        return flat.map(v => v * scale);
+    },
+
+    train: async () => {
+        if(App.data.length < 5) { UI.log("Collect more data first!", "log-warn"); return; }
+
+        UI.log("Building Brain...");
+        App.net = new NeuralNetwork(App.inputSize, App.hiddenSize, App.classes.length);
+        const epochs = parseInt(document.getElementById('epochs').value);
+        const lr = parseFloat(document.getElementById('lr').value);
+
+        UI.log("Training...", "log-warn");
+
+        for(let e=0; e<epochs; e++) {
+            let lossSum = 0;
+            App.data.sort(() => Math.random() - 0.5);
+            for(let sample of App.data) {
+                if(sample.labelIdx < App.classes.length) {
+                    lossSum += App.net.trainStep(sample.inputs, sample.labelIdx, lr);
+                }
+            }
+            if(e % 10 === 0) {
+                UI.log(`Epoch ${e}/${epochs} | Loss: ${(lossSum/App.data.length).toFixed(4)}`);
+                await new Promise(r => setTimeout(r, 0));
+            }
+        }
+        UI.log("Training Complete!", "log-success");
+    },
+
+    trainQuick: async () => {
+        // Quick retraining for after deletion
+        if(App.data.length < 2) {
+            App.net = null;
+            UI.log("Not enough data to train.", "log-warn");
+            return;
+        }
+
+        UI.log("Quick retraining model...", "log-info");
+        App.net = new NeuralNetwork(App.inputSize, App.hiddenSize, App.classes.length);
+        const epochs = 30; // Fewer epochs for quick training
+        const lr = parseFloat(document.getElementById('lr').value);
+
+        for(let e=0; e<epochs; e++) {
+            let lossSum = 0;
+            App.data.sort(() => Math.random() - 0.5);
+            for(let sample of App.data) {
+                lossSum += App.net.trainStep(sample.inputs, sample.labelIdx, lr);
+            }
+            if(e % 10 === 0) {
+                UI.log(`Epoch ${e}/${epochs} | Loss: ${(lossSum/App.data.length).toFixed(4)}`);
+                await new Promise(r => setTimeout(r, 0));
+            }
+        }
+        UI.log("Retraining Complete!", "log-success");
+    }
+};
+
+const Tutor = {
+    active: false,
+    targetIdx: 0,
+    timer: null,
+    wrongTimer: null,
+
+    toggle: () => {
+        if(!App.net) { alert("Train the AI first!"); return; }
+        Tutor.active = !Tutor.active;
+        const ov = document.getElementById('tutor-overlay');
+        const btn = document.getElementById('btn-tutor');
+
+        if(Tutor.active) {
+            ov.classList.add('active');
+            ov.classList.remove('wrong', 'correct');
+            ov.style.borderColor = '#555';
+            btn.innerText = "Stop Tutor";
+            btn.classList.add('danger');
+            UI.clearConsole();
+            UI.log("Tutor mode started!", "log-success");
+            Tutor.next();
+        } else {
+            ov.classList.remove('active');
+            ov.classList.remove('wrong', 'correct');
+            btn.innerText = "Start Tutor Mode";
+            btn.classList.remove('danger');
+            document.getElementById('matching-image').classList.remove('active');
+            if(Tutor.timer) clearTimeout(Tutor.timer);
+            if(Tutor.wrongTimer) clearTimeout(Tutor.wrongTimer);
+            Tutor.timer = null;
+            Tutor.wrongTimer = null;
+        }
+    },
+
+    next: () => {
+        const ov = document.getElementById('tutor-overlay');
+        ov.classList.remove('correct', 'wrong');
+        ov.style.borderColor = '#555';
+
+        // Remove any existing match image
+        document.getElementById('matching-image').classList.remove('active');
+
+        Tutor.targetIdx = Math.floor(Math.random() * App.classes.length);
+        document.getElementById('target-char').innerText = App.classes[Tutor.targetIdx];
+        document.getElementById('tutor-msg').innerText = 'Show Me';
+
+        UI.log(`Next target: ${App.classes[Tutor.targetIdx]}`, "log-info");
+    },
+
+    check: (predictions) => {
+        if(!Tutor.active) return;
+
+        let maxP = 0, maxI = -1;
+        predictions.forEach((p, i) => {
+            if(p > maxP) { maxP = p; maxI = i; }
+        });
+
+        // Clear previous wrong feedback timer
+        if(Tutor.wrongTimer) {
+            clearTimeout(Tutor.wrongTimer);
+            Tutor.wrongTimer = null;
+        }
+
+        if(maxI === Tutor.targetIdx && maxP > 0.85) {
+            // Correct!
+            if(!Tutor.timer) {
+                const ov = document.getElementById('tutor-overlay');
+                ov.classList.add('correct');
+                ov.style.borderColor = 'var(--success)';
+
+                UI.showFeedback(true);
+
+                Tutor.timer = setTimeout(() => {
+                    Tutor.next();
+                    Tutor.timer = null;
+                }, 1200);
+            }
+        } else if(maxI !== -1) {
+            // Wrong gesture detected
+            const ov = document.getElementById('tutor-overlay');
+            ov.classList.add('wrong');
+            ov.style.borderColor = 'var(--err)';
+
+            UI.showFeedback(false);
+
+            // Show best matching example after a delay
+            Tutor.wrongTimer = setTimeout(() => {
+                UI.showBestMatch();
+                Tutor.wrongTimer = null;
+            }, 1000);
+
+            // Remove wrong styling after 2 seconds
+            setTimeout(() => {
+                ov.classList.remove('wrong');
+                ov.style.borderColor = '#555';
+            }, 2000);
+        }
+    }
+};
+
+/**
+ * ----------------------------------------------------------------------
+ * CAMERA & RENDER LOOP
+ * ----------------------------------------------------------------------
+ */
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+setInterval(Brain.collectStep, 50);
+
+function onResults(results) {
+    ctx.save();
+
+    // Clear and draw with higher quality
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Enable image smoothing for better quality
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        App.lastLandmarks = results.multiHandLandmarks[0];
+        drawConnectors(ctx, App.lastLandmarks, HAND_CONNECTIONS, {color: '#2f81f7', lineWidth: 5});
+        drawLandmarks(ctx, App.lastLandmarks, {color: '#ffffff', lineWidth: 3, radius: 5});
+
+        if(App.net) {
+            const input = Brain.normalize(App.lastLandmarks);
+            const res = App.net.predict(input).output;
+
+            res.forEach((prob, i) => {
+                if(i >= App.classes.length) return;
+                const elBar = document.getElementById(`bar-${i}`);
+                const elTxt = document.getElementById(`pct-${i}`);
+                if(elBar) {
+                    elBar.style.width = (prob*100) + "%";
+                    elTxt.innerText = Math.round(prob*100) + "%";
+                    elBar.style.background = prob > 0.7 ? '#2ea043' : '#2f81f7';
+                }
+            });
+            Tutor.check(res);
+        }
+    } else {
+        App.lastLandmarks = null;
+    }
+    ctx.restore();
+}
+
+const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,  // Using modelComplexity: 1 for better performance
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+});
+hands.onResults(onResults);
+
+const camera = new Camera(video, {
+    onFrame: async () => await hands.send({image: video}),
+    width: 1280, height: 720,  // Higher resolution input
+    facingMode: 'user'  // Use front camera for better mirroring
+});
+camera.start();
+
+// Model Manager for saving and loading trained models
+const ModelManager = {
+    saveModel: () => {
+        if (!App.net) {
+            UI.log("No trained model to save!", "log-warn");
+            alert("No trained model to save!");
+            return;
+        }
+
+        try {
+            UI.log("Preparing model for export...", "log-info");
+
+            // Prepare model data
+            const modelData = {
+                version: "1.0",
+                timestamp: new Date().toISOString(),
+                classes: App.classes,
+                model: {
+                    inputSize: App.inputSize,
+                    hiddenSize: App.hiddenSize,
+                    outputSize: App.classes.length,
+                    weights1: Array.from(App.net.w1),
+                    weights2: Array.from(App.net.w2),
+                    biases1: Array.from(App.net.b1),
+                    biases2: Array.from(App.net.b2)
+                },
+                trainingImages: {},
+                metadata: {
+                    totalSamples: App.data.length,
+                    samplesPerClass: App.classes.map((_, i) => App.data.filter(d => d.labelIdx === i).length)
+                }
+            };
+
+            // Get best image for each class
+            App.classes.forEach((className, index) => {
+                const classImages = TrainingImages.captures.filter(c => c.gesture === index && c.image);
+                if (classImages.length > 0) {
+                    // Use the most recent image for this class
+                    modelData.trainingImages[className] = classImages[classImages.length - 1].image;
+                }
+            });
+
+            // Create and download the package
+            ModelManager.downloadModelPackage(modelData);
+        } catch (error) {
+            UI.log("Error saving model: " + error.message, "log-warn");
+            console.error("Save model error:", error);
+        }
+    },
+
+    downloadModelPackage: (modelData) => {
+        try {
+            UI.log("Creating download package...", "log-info");
+
+            // Convert to JSON string
+            const jsonString = JSON.stringify(modelData, null, 2);
+            const blob = new Blob([jsonString], { type: 'application/json' });
+
+            // Create download link
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `asl-model-${Date.now()}.json`;
+
+            // Add debugging info
+            UI.log(`Package size: ${(jsonString.length / 1024).toFixed(2)} KB`, "log-info");
+            UI.log(`Classes included: ${modelData.classes.length}`, "log-info");
+
+            // Trigger download
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            // Clean up
+            setTimeout(() => {
+                URL.revokeObjectURL(url);
+                UI.log("Model downloaded successfully!", "log-success");
+            }, 100);
+        } catch (error) {
+            UI.log("Download failed: " + error.message, "log-warn");
+            console.error("Download error:", error);
+        }
+    },
+
+    loadModel: (inputElement) => {
+        const file = inputElement.files[0];
+        if (!file) return;
+
+        UI.log("Loading model file: " + file.name, "log-info");
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const modelData = JSON.parse(e.target.result);
+                ModelManager.loadModelData(modelData);
+            } catch (error) {
+                UI.log("Error loading model: " + error.message, "log-warn");
+                console.error("Load model error:", error);
+                alert("Invalid model file!");
+            }
+        };
+        reader.onerror = () => {
+            UI.log("File reading error!", "log-warn");
+            alert("Error reading file!");
+        };
+        reader.readAsText(file);
+    },
+
+    loadModelData: (modelData) => {
+        try {
+            // Validate model data
+            if (!modelData.version || !modelData.model || !modelData.classes) {
+                throw new Error("Invalid model format");
+            }
+
+            UI.log("Loading model...", "log-info");
+
+            // Load model configuration
+            App.classes = modelData.classes;
+            App.inputSize = modelData.model.inputSize;
+            App.hiddenSize = modelData.model.hiddenSize;
+
+            // Validate neural network data
+            if (!modelData.model.weights1 || !modelData.model.weights2 ||
+                !modelData.model.biases1 || !modelData.model.biases2) {
+                throw new Error("Invalid neural network data");
+            }
+
+            // Create new neural network
+            App.net = new NeuralNetwork(App.inputSize, App.hiddenSize, App.classes.length);
+
+            // Load weights and biases
+            App.net.w1 = new Float32Array(modelData.model.weights1);
+            App.net.w2 = new Float32Array(modelData.model.weights2);
+            App.net.b1 = new Float32Array(modelData.model.biases1);
+            App.net.b2 = new Float32Array(modelData.model.biases2);
+
+            // Load training images if available
+            if (modelData.trainingImages) {
+                TrainingImages.captures = [];
+                Object.entries(modelData.trainingImages).forEach(([className, imageData]) => {
+                    const classIndex = App.classes.indexOf(className);
+                    if (classIndex !== -1) {
+                        TrainingImages.captures.push({
+                            image: imageData,
+                            timestamp: Date.now(),
+                            gesture: classIndex
+                        });
+                    }
+                });
+                UI.log(`Loaded ${Object.keys(modelData.trainingImages).length} reference images`, "log-info");
+            }
+
+            // Update UI
+            UI.renderClasses();
+            UI.log(`Model loaded with ${modelData.classes.length} classes: ${modelData.classes.join(', ')}`, "log-success");
+            UI.log("Ready to use in tutor mode!", "log-info");
+        } catch (error) {
+            UI.log("Error loading model data: " + error.message, "log-warn");
+            console.error("Load model data error:", error);
+            throw error;
+        }
+    }
+};
+
+window.ui = UI;
+window.brain = Brain;
+window.tutor = Tutor;
+window.modelManager = ModelManager;
+UI.renderClasses();
+
+</script>
+</body>
+</html>
